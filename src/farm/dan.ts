@@ -119,6 +119,7 @@ export type DanOffsetRule = {
 export type DanFixes = {
 	offsets: CompiledOffset[];
 	blocked: Set<number>;
+	lnScale: readonly [number, number][] | null;
 };
 
 type CompiledOffset = {
@@ -132,12 +133,39 @@ type CompiledOffset = {
 };
 
 const RANK_API = 'https://dan-ranking.pickle97x.workers.dev';
+const SRV_FIX_KEY = 'dan-estimator:skill-fixes:v1';
 
 const safeRe = (pattern: string): RegExp | null => {
 	try { return new RegExp(pattern, 'i'); } catch { return null; }
 };
 
-export const compileDanFixes = (offsets: readonly DanOffsetRule[] = [], blocked: readonly number[] = []): DanFixes => {
+const cleanLnScale = (raw: unknown): readonly [number, number][] | null => {
+	if (!Array.isArray(raw) || raw.length < 2 || raw.length > 40) return null;
+	const out: [number, number][] = [];
+	for (const q of raw) {
+		if (!Array.isArray(q) || q.length !== 2) return null;
+		const x = Number(q[0]), y = Number(q[1]);
+		if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 40 || y < 0 || y > 40) return null;
+		if (out.length && (x <= out[out.length - 1]![0] || y < out[out.length - 1]![1])) return null;
+		out.push([x, y]);
+	}
+	return out;
+};
+
+const lnTail = (d: number, lnScale: readonly [number, number][] | null | undefined): number => {
+	if (!lnScale || !(d > lnScale[0]![0])) return d;
+	const n = lnScale.length;
+	if (d >= lnScale[n - 1]![0]) return lnScale[n - 1]![1] + (d - lnScale[n - 1]![0]);
+	let i = 1;
+	while (i < n - 1 && d > lnScale[i]![0]) i++;
+	return lnScale[i - 1]![1] + ((d - lnScale[i - 1]![0]) * (lnScale[i]![1] - lnScale[i - 1]![1])) / (lnScale[i]![0] - lnScale[i - 1]![0]);
+};
+
+export const compileDanFixes = (
+	offsets: readonly DanOffsetRule[] = [],
+	blocked: readonly number[] = [],
+	lnScale?: unknown,
+): DanFixes => {
 	const compiled: CompiledOffset[] = [];
 	for (const r of offsets) {
 		if (!r || typeof r.off !== 'number' || !Number.isFinite(r.off)) continue;
@@ -154,19 +182,32 @@ export const compileDanFixes = (offsets: readonly DanOffsetRule[] = [], blocked:
 			gen: r.rmin == null && r.rmax == null,
 		});
 	}
-	return { offsets: compiled, blocked: new Set(blocked) };
+	return { offsets: compiled, blocked: new Set(blocked), lnScale: cleanLnScale(lnScale) };
 };
 
-/** Fetch the live Dan Overlay offset & blocked-map rules from `dan-ranking.pickle97x.workers.dev/fixes`. */
+const readCachedDanFixes = (): DanFixes | undefined => {
+	try {
+		const raw = localStorage.getItem(SRV_FIX_KEY);
+		if (!raw) return undefined;
+		const json = JSON.parse(raw) as { offsets?: DanOffsetRule[]; blocked?: number[]; lnScale?: unknown };
+		return compileDanFixes(json.offsets, json.blocked, json.lnScale);
+	} catch {
+		return undefined;
+	}
+};
+
+/** Fetch the live Dan Overlay offset, blocked-map & LN scale rules from `/fixes`, falling back to Dan Overlay's localStorage cache. */
 export const fetchDanFixes = async (): Promise<DanFixes> => {
 	try {
 		const res = await fetch(`${RANK_API}/fixes`, { cache: 'no-store' });
-		if (!res.ok) return { offsets: [], blocked: new Set() };
-		const json = await res.json() as { offsets?: DanOffsetRule[]; blocked?: number[] };
-		return compileDanFixes(json.offsets, json.blocked);
+		if (res.ok) {
+			const json = await res.json() as { offsets?: DanOffsetRule[]; blocked?: number[]; lnScale?: unknown };
+			return compileDanFixes(json.offsets, json.blocked, json.lnScale);
+		}
 	} catch {
-		return { offsets: [], blocked: new Set() };
+		// fall through to localStorage cache
 	}
+	return readCachedDanFixes() ?? { offsets: [], blocked: new Set(), lnScale: null };
 };
 
 const offMatch = (r: CompiledOffset, t: string, v: string) => (!r.tr || r.tr.test(t)) && (!r.vr || r.vr.test(v));
@@ -207,7 +248,8 @@ export const sunnyChartDan = (
 	}
 	const sr = sunnySR(parsed.notes, 4, rate, parsed.od);
 	if (sr == null) return undefined;
-	const fromSR = parsed.lnRatio >= LN_LIMIT ? lnDanFromSR : danFromSR;
+	const isLn = parsed.lnRatio >= LN_LIMIT;
+	const fromSR = isLn ? lnDanFromSR : danFromSR;
 	let d = fromSR(sr);
 	const sc = danScale(fixes, title, version);
 	if (sc !== 1 && Math.abs(rate - 1) >= 0.005) {
@@ -217,7 +259,8 @@ export const sunnyChartDan = (
 			d = d1 + (d - d1) * sc;
 		}
 	}
-	return Math.max(0, d + danOffset(fixes, title, version, rate));
+	const out = Math.max(0, d + danOffset(fixes, title, version, rate));
+	return capDan(isLn ? lnTail(out, fixes?.lnScale) : out, isLn);
 };
 
 export { parseOsuNotes, type ParsedChart };
@@ -248,8 +291,14 @@ export const readDanOverlayCache = (): Record<string, number> => {
 	return out;
 };
 
+const CAP_EPS = 1e-8;
+const DAN_CAP_4K = DAN_LABELS.length + 0.5 - CAP_EPS;
+const DAN_CAP_LN = 17 + 0.5 - CAP_EPS;
+
+export const capDan = (d: number, ln = false): number => Math.min(d, ln ? DAN_CAP_LN : DAN_CAP_4K);
+
 /**
- * Mania Tracker 4K regular accuracy credit table (96% pass bar).
+ * Dan Overlay v1.6.606 4K regular accuracy credit table (`ALT_CREDIT.base`, 96% pass bar).
  * Below 91% earns no credit.
  */
 const CREDIT_CURVE: readonly [number, number][] = [
@@ -260,34 +309,55 @@ const CREDIT_CURVE: readonly [number, number][] = [
 	[0.955, -0.25],
 	[0.96, 0.0],
 	[0.97, 0.0],
-	[0.975, 0.06],
-	[0.98, 0.12],
-	[0.987, 0.20],
-	[0.99, 0.70],
-	[0.995, 1.10],
-	[1.00, 1.50],
+	[0.975, 0.05],
+	[0.98, 0.10],
+	[0.987, 0.16],
+	[0.99, 0.56],
+	[0.995, 0.88],
+	[1.00, 1.20],
 ];
 
-/** Dan level offset earned for a given accuracy (0..1), or undefined when below 91%. */
-export const danAccuracyBonus = (accuracy: number): number | undefined => {
-	if (accuracy < CREDIT_CURVE[0]![0]) return undefined;
-	if (accuracy >= 1) return CREDIT_CURVE.at(-1)![1];
-	for (let i = 1; i < CREDIT_CURVE.length; i++) {
-		const [a1, v1] = CREDIT_CURVE[i]!;
+/**
+ * Dan Overlay v1.6.606 4K LN accuracy credit table (`LN_CREDIT`, 97% pass bar).
+ * Below 92% earns no credit.
+ */
+const LN_CREDIT_CURVE: readonly [number, number][] = [
+	[0.92, -1.50],
+	[0.93, -1.25],
+	[0.94, -1.00],
+	[0.95, -0.76],
+	[0.96, -0.51],
+	[0.965, -0.25],
+	[0.97, 0.0],
+	[0.98, 0.0],
+	[0.985, 0.15],
+	[0.99, 0.30],
+	[0.995, 0.50],
+	[0.997, 0.70],
+	[1.00, 0.70],
+];
+
+/** Dan level offset earned for a given accuracy (0..1), or undefined when below the minimum accuracy. */
+export const danAccuracyBonus = (accuracy: number, ln = false): number | undefined => {
+	const curve = ln ? LN_CREDIT_CURVE : CREDIT_CURVE;
+	if (accuracy < curve[0]![0] - 1e-9) return undefined;
+	if (accuracy >= curve.at(-1)![0]) return curve.at(-1)![1];
+	for (let i = 1; i < curve.length; i++) {
+		const [a1, v1] = curve[i]!;
 		if (accuracy <= a1) {
-			const [a0, v0] = CREDIT_CURVE[i - 1]!;
+			const [a0, v0] = curve[i - 1]!;
 			return v0 + ((v1 - v0) * (accuracy - a0)) / (a1 - a0);
 		}
 	}
-	return 0;
+	return curve.at(-1)![1];
 };
 
-/** Credited Dan level of a play, using Mania Tracker's 96% bar. Fails or <91% acc earn 0. */
-export const danCredit = (chartDanLevel: number, accuracy: number, failRate = 0): number => {
+/** Credited Dan level of a play, matching Dan Overlay v1.6.606. Fails or below-min acc earn 0. */
+export const danCredit = (chartDanLevel: number, accuracy: number, failRate = 0, ln = false): number => {
 	if (failRate >= 1 || chartDanLevel <= 0) return 0;
-	const bonus = danAccuracyBonus(accuracy);
+	const bonus = danAccuracyBonus(accuracy, ln);
 	if (bonus === undefined) return 0;
-	return Math.max(0, chartDanLevel + bonus);
+	return capDan(Math.max(0, chartDanLevel + bonus), ln);
 };
 
 /** Format a numeric Dan level with 5-step sub-tier signs (--, -, '', +, ++), matching Dan Estimator Overlay (floor-based: 14.0..14.99 = Delta). */

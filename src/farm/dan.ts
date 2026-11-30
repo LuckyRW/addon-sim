@@ -78,7 +78,7 @@ const highDan = (d: number): number => {
 };
 
 const LN_LIMIT = 0.45;
-const LN_CURVE = { a: -5.39, b: 2.85 };
+const LN_CURVE = { a: -11.41, b: 3.237 };
 const LN_HIGH_SCALE: readonly [number, number][] = [
 	[13, 13],
 	[14.02, 13.70],

@@ -6,6 +6,7 @@ import { libraryIndex, liveDifficulties, starsAtRate, type MapInfo, type Simulat
 import { candidatesOf, everyRate, huntEasiest, type EveryRate, type Hunt } from '../engine/hunt.js';
 import { currentLevels, findChance, findMinimum, PASS_SHARE, type Chance, type Goal, type MinimumResult } from '../engine/minimum.js';
 import { LEARNED_PLAYS, stateOf } from '../engine/samples.js';
+import { chartDan, formatDan } from '../farm/dan.js';
 import { peakMinutes } from '../farm/session.js';
 import { formatTime, formatXp, NumberField, skillLabel } from './parts.js';
 
@@ -31,6 +32,7 @@ export default function TargetView({ character, simulate, busy, delaySec, memori
 	const [kind, setKind] = useState<Goal['kind']>('pass');
 	const [accuracy, setAccuracy] = useState(95);
 	const [pp, setPp] = useState(300);
+	const [dan, setDan] = useState(14);
 	const [runs, setRuns] = useState(6);
 	/** Percent of a level's plays that have to succeed. */
 	const [share, setShare] = useState(PASS_SHARE * 100);
@@ -69,11 +71,16 @@ export default function TargetView({ character, simulate, busy, delaySec, memori
 		return matches;
 	}, [library, query]);
 
-	const goalOf = (): Goal => (kind === 'accuracy' ? { kind, accuracy: accuracy / 100 } : kind === 'pp' ? { kind, pp } : { kind });
+	const goalOf = (): Goal => (
+		kind === 'accuracy' ? { kind, accuracy: accuracy / 100 }
+		: kind === 'pp' ? { kind, pp }
+		: kind === 'dan' ? { kind, dan, chartDan: map ? chartDan(map.difficulty * rate, map.title) : dan }
+		: { kind }
+	);
 	/** What the goal is, in words. */
-	const goalLabel = kind === 'fc' ? 'full combo' : kind === 'pass' ? 'pass' : kind === 'pp' ? `${pp.toLocaleString()}pp play` : `${accuracy}% accuracy`;
+	const goalLabel = kind === 'fc' ? 'full combo' : kind === 'pass' ? 'pass' : kind === 'pp' ? `${pp.toLocaleString()}pp play` : kind === 'dan' ? `${formatDan(dan)} (${dan.toFixed(1)}) Dan` : `${accuracy}% accuracy`;
 	/** What a play has to do to count, in words. */
-	const counts = kind === 'fc' ? 'full combo' : kind === 'accuracy' ? `pass at ${accuracy}% or better` : kind === 'pp' ? `pass worth ${pp.toLocaleString()}pp or more` : 'pass';
+	const counts = kind === 'fc' ? 'full combo' : kind === 'accuracy' ? `pass at ${accuracy}% or better` : kind === 'pp' ? `pass worth ${pp.toLocaleString()}pp or more` : kind === 'dan' ? `pass worth ${formatDan(dan)} (${dan.toFixed(1)}) Dan or more` : 'pass';
 
 	/** Clears every result, for a new search. */
 	const clear = () => {
@@ -230,7 +237,14 @@ export default function TargetView({ character, simulate, busy, delaySec, memori
 						<button className={kind === 'accuracy' ? 'on' : ''} onClick={() => setKind('accuracy')}>Accuracy</button>
 						<button className={kind === 'fc' ? 'on' : ''} onClick={() => setKind('fc')} title="Pass without a miss">Full combo</button>
 						<button className={kind === 'pp' ? 'on' : ''} onClick={() => setKind('pp')} title="Pass with a play worth this much pp. Loved maps give none.">pp</button>
+						<button className={kind === 'dan' ? 'on' : ''} onClick={() => setKind('dan')} title="Pass with a play worth this credited Dan level">Dan</button>
 					</div>
+					{kind === 'dan' && (
+						<label className="strain-filter" title="Target credited Dan level (1..21.5, e.g. 14 = Delta)">
+							<NumberField aria-label="Dan level" min={1} max={21.5} step={0.2} value={dan} onChange={setDan} />
+							<span className="muted">{formatDan(dan)}</span>
+						</label>
+					)}
 					{kind === 'pp' && (
 						<label className="strain-filter">
 							<NumberField aria-label="pp per play" min={1} max={100000} value={pp} onChange={setPp} />pp

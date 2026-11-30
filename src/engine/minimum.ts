@@ -22,10 +22,16 @@ import type { ApiSimulateRequest, ApiSimulation } from '@oss-idle/shared/apiV2';
 import type { Mod } from '@oss-idle/shared/mods';
 import { playLevelOf, xpToLevel } from '@oss-idle/shared/xp';
 import type { CharacterState } from './samples.js';
+import { danCredit } from '../farm/dan.js';
 import { paced } from './sweep.js';
 
-/** Pass the map, pass it at this accuracy (0 to 1), pass it without a miss, or pass it with a play worth this much pp. */
-export type Goal = { kind: 'pass' } | { kind: 'accuracy'; accuracy: number } | { kind: 'fc' } | { kind: 'pp'; pp: number };
+/** Pass the map, pass it at this accuracy (0 to 1), pass it without a miss, pass with this much pp, or reach this credited Dan. */
+export type Goal =
+	| { kind: 'pass' }
+	| { kind: 'accuracy'; accuracy: number }
+	| { kind: 'fc' }
+	| { kind: 'pp'; pp: number }
+	| { kind: 'dan'; dan: number; chartDan: number; ln?: boolean };
 
 /** Whether one play meets `goal`. A failed play never reaches the board, so it never counts. */
 export const meets = (play: Pick<ApiSimulation, 'passed' | 'accuracy' | 'pp' | 'statistics'>, goal: Goal): boolean => {
@@ -34,6 +40,7 @@ export const meets = (play: Pick<ApiSimulation, 'passed' | 'accuracy' | 'pp' | '
 		case 'fc': return (play.statistics?.miss ?? 0) === 0;
 		case 'accuracy': return play.accuracy >= goal.accuracy;
 		case 'pp': return (play.pp ?? 0) >= goal.pp;
+		case 'dan': return danCredit(goal.chartDan, play.accuracy, 0, goal.ln) >= goal.dan;
 		default: return true;
 	}
 };
@@ -131,7 +138,8 @@ export const closeness = (plays: readonly ApiSimulation[], goal: Goal): number =
 	const mean = (of: (play: ApiSimulation) => number) => plays.reduce((sum, play) => sum + of(play), 0) / plays.length;
 	return mean(play => (play.passed ? 1 : play.fail_progress ?? 0)) + mean(play => play.accuracy)
 		+ (goal.kind === 'fc' ? 1 / (1 + mean(play => play.statistics?.miss ?? 0)) : 0)
-		+ (goal.kind === 'pp' && goal.pp > 0 ? mean(play => Math.min(1, (play.passed ? play.pp ?? 0 : 0) / goal.pp)) : 0);
+		+ (goal.kind === 'pp' && goal.pp > 0 ? mean(play => Math.min(1, (play.passed ? play.pp ?? 0 : 0) / goal.pp)) : 0)
+		+ (goal.kind === 'dan' && goal.dan > 0 ? mean(play => Math.min(1, (play.passed ? danCredit(goal.chartDan, play.accuracy, 0, goal.ln) : 0) / goal.dan)) : 0);
 };
 
 /** How often the starting levels meet each goal, over plays of the map. */

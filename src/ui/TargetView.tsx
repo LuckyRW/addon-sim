@@ -259,7 +259,7 @@ export default function TargetView({ character, simulate, busy, delaySec, memori
 					{kind === 'dan' && (
 						<label className="strain-filter" title="Target credited Dan level (1..21.5, e.g. 14 = Delta)">
 							<NumberField aria-label="Dan level" min={1} max={21.5} step={0.2} value={dan} onChange={setDan} />
-							<span className="muted">{formatDan(dan)}</span>
+							<span className="muted">{formatDan(dan)}{mapDan !== undefined ? ` · map: ${formatDan(mapDan)} (${mapDan.toFixed(2)})` : ''}</span>
 						</label>
 					)}
 					{kind === 'pp' && (

@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { playCountsSince, type CharacterRow } from '@oss-idle/addon-sdk';
+import { beatmapStore, playCountsSince, type CharacterRow } from '@oss-idle/addon-sdk';
 import { rateLabel, rateSteps } from '@oss-idle/shared/rate';
 import type { Mod } from '@oss-idle/shared/mods';
 import { libraryIndex, liveDifficulties, starsAtRate, type MapInfo, type Simulate, rateUnlocksOf } from '../engine/client.js';
 import { candidatesOf, everyRate, huntEasiest, type EveryRate, type Hunt } from '../engine/hunt.js';
 import { currentLevels, findChance, findMinimum, PASS_SHARE, type Chance, type Goal, type MinimumResult } from '../engine/minimum.js';
 import { LEARNED_PLAYS, stateOf } from '../engine/samples.js';
-import { chartDan, formatDan } from '../farm/dan.js';
+import { chartDan, formatDan, parseOsuNotes, sunnyChartDan, type ParsedChart } from '../farm/dan.js';
 import { peakMinutes } from '../farm/session.js';
 import { formatTime, formatXp, NumberField, skillLabel } from './parts.js';
 
@@ -33,6 +33,23 @@ export default function TargetView({ character, simulate, busy, delaySec, memori
 	const [accuracy, setAccuracy] = useState(95);
 	const [pp, setPp] = useState(300);
 	const [dan, setDan] = useState(14);
+	const [parsedChart, setParsedChart] = useState<ParsedChart | null>(null);
+
+	useEffect(() => {
+		setParsedChart(null);
+		if (!map) return;
+		let cancelled = false;
+		void beatmapStore.chart(map.setId, map.beatmapId).then(text => {
+			if (!cancelled && text) setParsedChart(parseOsuNotes(text));
+		}).catch(() => {});
+		return () => { cancelled = true; };
+	}, [map?.setId, map?.beatmapId]);
+
+	const mapDan = useMemo(() => {
+		if (!map) return undefined;
+		return (parsedChart ? sunnyChartDan(parsedChart, rate, map.title, map.version) : undefined)
+			?? chartDan(map.difficulty * rate, map.title);
+	}, [map, rate, parsedChart]);
 	const [runs, setRuns] = useState(6);
 	/** Percent of a level's plays that have to succeed. */
 	const [share, setShare] = useState(PASS_SHARE * 100);
@@ -74,7 +91,7 @@ export default function TargetView({ character, simulate, busy, delaySec, memori
 	const goalOf = (): Goal => (
 		kind === 'accuracy' ? { kind, accuracy: accuracy / 100 }
 		: kind === 'pp' ? { kind, pp }
-		: kind === 'dan' ? { kind, dan, chartDan: map ? chartDan(map.difficulty * rate, map.title) : dan }
+		: kind === 'dan' ? { kind, dan, chartDan: mapDan ?? dan, ln: parsedChart ? parsedChart.lnRatio >= 0.45 : false }
 		: { kind }
 	);
 	/** What the goal is, in words. */

@@ -94,32 +94,37 @@ export default function ScoreView({
 			for (let i = 0; i < unplayed.length; i++) {
 				if (stop.current) break;
 				const map = unplayed[i]!;
+				if (next.has(map.beatmapId)) continue;
 				const mapPlays = memorized ? LEARNED_PLAYS : 0;
 
 				const runAt = async (rate: number) => {
-					const req = {
-						beatmap_id: map.beatmapId,
-						rate,
-						mods: [],
-						generation: state.generation,
-						strain_minutes: minutes,
-						map_plays: mapPlays,
-						skills: state.skills,
-					};
-					const [r1, r2] = await Promise.all([simulate(req), simulate(req)]);
-					const res = [r1, r2];
-					const passed = res.filter(r => r.passed);
-					const failRate = 1 - passed.length / res.length;
-					const accuracy = passed.length
-						? passed.reduce((s, r) => s + r.accuracy, 0) / passed.length
-						: res.reduce((s, r) => s + r.accuracy, 0) / res.length;
-					const xpTotals = (passed.length ? passed : res).map(r => {
-						const vals = Object.values(r.xp);
-						const tot = vals.reduce((a, b) => a + b, 0);
-						return { tot, acc: r.xp.accuracy ?? 0 };
-					});
-					const zeroStrain = xpTotals.every(x => x.tot === 0 || x.acc / x.tot >= 0.9);
-					return { failRate, accuracy, zeroStrain };
+					try {
+						const req = {
+							beatmap_id: map.beatmapId,
+							rate,
+							mods: [],
+							generation: state.generation,
+							strain_minutes: minutes,
+							map_plays: mapPlays,
+							skills: state.skills,
+						};
+						const [r1, r2] = await Promise.all([simulate(req), simulate(req)]);
+						const res = [r1, r2];
+						const passed = res.filter(r => r.passed);
+						const failRate = 1 - passed.length / res.length;
+						const accuracy = passed.length
+							? passed.reduce((s, r) => s + r.accuracy, 0) / passed.length
+							: res.reduce((s, r) => s + r.accuracy, 0) / res.length;
+						const xpTotals = (passed.length ? passed : res).map(r => {
+							const vals = Object.values(r.xp);
+							const tot = vals.reduce((a, b) => a + b, 0);
+							return { tot, acc: r.xp.accuracy ?? 0 };
+						});
+						const zeroStrain = xpTotals.every(x => x.tot === 0 || x.acc / x.tot >= 0.9);
+						return { failRate, accuracy, zeroStrain };
+					} catch {
+						return undefined;
+					}
 				};
 
 				const oneX = await runAt(1);

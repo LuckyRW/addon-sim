@@ -60,6 +60,7 @@ export default memo(function PlaylistView({
 	update,
 	onToggle,
 	onSave,
+	onScoreFarm,
 	saveState,
 	pending,
 }: {
@@ -79,6 +80,7 @@ export default memo(function PlaylistView({
 	update: (patch: Partial<Settings>) => void;
 	onToggle: (map: RankedMap) => void;
 	onSave: () => void;
+	onScoreFarm: () => void;
 	saveState: string;
 	/** Why the playlist shown is about to change, while it is. */
 	pending?: string;
@@ -296,6 +298,9 @@ export default memo(function PlaylistView({
 					/>
 					<span className="hint">Each map keeps its rate and mods</span>
 					<span className="spacer" />
+					<button onClick={onScoreFarm} disabled={!index.size || saveState === 'saving'} title="Save all unplayed maps at 1.0x (or the highest-scoring slower rate that passes if 1.0x fails)">
+						Score farm
+					</button>
 					<button className="primary" onClick={onSave} disabled={!rotation.length || !!pending || saveState === 'saving'}>
 						{saveState === 'saving' ? 'Saving...' : 'Save playlist'}
 					</button>

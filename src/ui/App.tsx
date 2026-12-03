@@ -7,8 +7,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { playCountsSince } from '@oss-idle/addon-sdk';
 import type { Mod } from '@oss-idle/shared/mods';
-import { rateSteps } from '@oss-idle/shared/rate';
+import { rateSteps, scoreMultiplier } from '@oss-idle/shared/rate';
 import { Skills } from '@oss-idle/shared/rulesets/mania/4k/skills';
 import {
 	beatmapStore,
@@ -772,6 +773,47 @@ export default function App({ open, onClose, version, simulate, scout }: {
 
 	const everyRateOf = useCallback((map: MapRow) => everyRateMany([map]), [everyRateMany]);
 
+	const saveScoreFarm = useCallback(async () => {
+		if (!character) return;
+		setSaveState('saving');
+		try {
+			const counts = await playCountsSince(character.id, 0);
+			const byMap = new Map<number, MapRow[]>();
+			for (const r of model?.best ?? []) {
+				if (r.mods.length) continue;
+				const list = byMap.get(r.beatmapId) ?? [];
+				list.push(r);
+				byMap.set(r.beatmapId, list);
+			}
+			const entries: { beatmapId: number; rate: number; mods: Mod[]; repeat: number }[] = [];
+			for (const [id] of index) {
+				if ((counts[id] ?? 0) > 0) continue;
+				const sims = byMap.get(id) ?? [];
+				const oneX = sims.find(r => Math.abs(r.rate - 1) < 0.005);
+				if (oneX && oneX.failRate <= 0.5) {
+					entries.push({ beatmapId: id, rate: 1, mods: [], repeat: 1 });
+					continue;
+				}
+				const slower = sims
+					.filter(r => r.rate < 1 && r.failRate <= 0.5)
+					.sort((a, b) => scoreMultiplier(b.rate) * b.accuracy - scoreMultiplier(a.rate) * a.accuracy)[0];
+				if (slower) {
+					entries.push({ beatmapId: id, rate: slower.rate, mods: [], repeat: 1 });
+				} else if (!oneX) {
+					entries.push({ beatmapId: id, rate: 1, mods: [], repeat: 1 });
+				}
+			}
+			if (!entries.length) {
+				setSaveState('No unplayed passing maps found.');
+				return;
+			}
+			const { created } = await replacePlaylist('Score farm', entries);
+			setSaveState(`${created ? 'Created' : 'Updated'} "Score farm" with ${entries.length} unplayed maps.`);
+		} catch (e) {
+			setSaveState(e instanceof Error ? e.message : String(e));
+		}
+	}, [character, index, model?.best]);
+
 	const save = useCallback(async () => {
 		if (!rotation.length) return;
 		setSaveState('saving');
@@ -998,6 +1040,7 @@ export default function App({ open, onClose, version, simulate, scout }: {
 						update={update}
 						onToggle={toggle}
 						onSave={save}
+						onScoreFarm={saveScoreFarm}
 						saveState={saveState}
 						pending={behind ? (scanning ? 'Updating as plays come in...' : 'Finding the best playlist...') : undefined}
 					/>

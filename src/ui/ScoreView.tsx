@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { playCountsSince, type CharacterRow } from '@oss-idle/addon-sdk';
 import { rateSteps, scoreMultiplier } from '@oss-idle/shared/rate';
-import { rateUnlocksOf, type MapInfo, type Simulate } from '../engine/client.js';
+import { libraryIndex, liveCatalog, rateUnlocksOf, type MapInfo, type Simulate } from '../engine/client.js';
 import { replacePlaylist } from '../engine/playlist.js';
 import { LEARNED_PLAYS, stateOf } from '../engine/samples.js';
 import { peakMinutes } from '../farm/session.js';
@@ -33,6 +33,8 @@ export default function ScoreView({
 	memorized?: boolean;
 }) {
 	const [counts, setCounts] = useState<Record<number, number>>({});
+	const [localIndex, setLocalIndex] = useState<Map<number, MapInfo>>(new Map());
+	const [localLoved, setLocalLoved] = useState<Set<number>>(new Set());
 	const [query, setQuery] = useState('');
 	const [maxFailPct, setMaxFailPct] = useState(50);
 	const [saved, setSaved] = useState('');
@@ -42,22 +44,36 @@ export default function ScoreView({
 	const stop = useRef(false);
 
 	useEffect(() => {
+		if (index.size) return;
+		let cancelled = false;
+		void Promise.all([libraryIndex(), liveCatalog().catch(() => undefined)]).then(([lib, cat]) => {
+			if (cancelled) return;
+			setLocalIndex(lib);
+			if (cat) setLocalLoved(new Set(cat.filter(m => m.loved).map(m => m.beatmapId)));
+		}).catch(() => {});
+		return () => { cancelled = true; };
+	}, [index.size]);
+
+	const activeIndex = index.size ? index : localIndex;
+	const activeLoved = noPp?.size ? noPp : localLoved;
+
+	useEffect(() => {
 		if (!character) return;
 		let cancelled = false;
 		void playCountsSince(character.id, 0).then(c => {
 			if (!cancelled) setCounts(c);
 		}).catch(() => {});
 		return () => { cancelled = true; };
-	}, [character?.id, index.size]);
+	}, [character?.id, activeIndex.size]);
 
 	const unplayed = useMemo(() => {
 		const out: MapInfo[] = [];
-		for (const [id, map] of index) {
-			if (noPp?.has(id) || (counts[id] ?? 0) > 0) continue;
+		for (const [id, map] of activeIndex) {
+			if (activeLoved.has(id) || (counts[id] ?? 0) > 0) continue;
 			out.push(map);
 		}
 		return out.sort((a, b) => a.difficulty - b.difficulty);
-	}, [index, counts, noPp]);
+	}, [activeIndex, counts, activeLoved]);
 
 	const scan = async () => {
 		if (!character || !unplayed.length || running || busy) return;

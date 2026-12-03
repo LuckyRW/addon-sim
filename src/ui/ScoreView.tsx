@@ -36,13 +36,24 @@ export default function ScoreView({
 	const [localIndex, setLocalIndex] = useState<Map<number, MapInfo>>(new Map());
 	const [localLoved, setLocalLoved] = useState<Set<number>>(new Set());
 	const [query, setQuery] = useState('');
-	const [maxFailPct, setMaxFailPct] = useState(50);
+	const [maxFailPct, setMaxFailPctState] = useState<number>(() => {
+		try {
+			const v = localStorage.getItem('addon-sim:score-max-fail:v1');
+			return v !== null ? Number(v) : 0;
+		} catch {
+			return 0;
+		}
+	});
+	const setMaxFailPct = (v: number) => {
+		setMaxFailPctState(v);
+		try { localStorage.setItem('addon-sim:score-max-fail:v1', String(v)); } catch { /* ignore */ }
+	};
 	const [saved, setSaved] = useState('');
 	const statsKey = useMemo(() => {
 		if (!character) return '';
 		const st = stateOf(character as unknown as Record<string, unknown>);
-		return `addon-sim:score-scan:v1:${character.id}:${memorized ? 1 : 0}:${maxFailPct}:${JSON.stringify(st.skills)}`;
-	}, [character, memorized, maxFailPct]);
+		return `addon-sim:score-scan:v2:${character.id}:${memorized ? 1 : 0}:${JSON.stringify(st.skills)}`;
+	}, [character, memorized]);
 	const [scanned, setScanned] = useState<Map<number, Omit<ScoreCandidate, 'beatmapId' | 'map'>>>(new Map());
 	const [running, setRunning] = useState<{ done: number; total: number }>();
 	const [error, setError] = useState('');
@@ -51,7 +62,12 @@ export default function ScoreView({
 	useEffect(() => {
 		if (!statsKey) { setScanned(new Map()); return; }
 		try {
-			const raw = localStorage.getItem(statsKey);
+			let raw = localStorage.getItem(statsKey);
+			if (!raw && character) {
+				const st = stateOf(character as unknown as Record<string, unknown>);
+				const legacy = `addon-sim:score-scan:v1:${character.id}:${memorized ? 1 : 0}:50:${JSON.stringify(st.skills)}`;
+				raw = localStorage.getItem(legacy);
+			}
 			if (!raw) { setScanned(new Map()); return; }
 			const entries = JSON.parse(raw) as [number, Omit<ScoreCandidate, 'beatmapId' | 'map'>][];
 			setScanned(new Map(entries));
@@ -248,6 +264,9 @@ export default function ScoreView({
 				{running
 					? <button onClick={() => { stop.current = true; }}>Stop</button>
 					: <button disabled={!character || !unplayed.length || busy} onClick={() => void scan()} title="Simulate unplayed maps at 1x (faster if zero-strain, slower if 1x fails)">Scan</button>}
+				{scanned.size > 0 && !running && (
+					<button onClick={() => keepScanned(new Map())} title="Clear cached scan results">Clear</button>
+				)}
 				<button className="primary" disabled={!candidates.length || saved === 'saving'} onClick={() => void save()}>
 					{saved === 'saving' ? 'Saving...' : 'Save playlist'}
 				</button>

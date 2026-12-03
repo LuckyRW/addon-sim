@@ -129,11 +129,11 @@ export default function ScoreView({
 					let chosenRate = 1;
 					let chosen = oneX;
 					let status: ScoreCandidate['status'] = '1x';
-					if (oneX.zeroStrain && fasterRates.length) {
+					if (fasterRates.length) {
 						for (const r of fasterRates) {
 							if (stop.current) break;
 							const fast = await runAt(r);
-							if (fast && fast.failRate <= maxFail && fast.zeroStrain) {
+							if (fast && fast.failRate <= maxFail && (fast.zeroStrain || fast.accuracy >= oneX.accuracy - 0.001)) {
 								chosenRate = r;
 								chosen = fast;
 								status = 'fast';

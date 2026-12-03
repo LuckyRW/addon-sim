@@ -1,18 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { playCountsSince, type CharacterRow } from '@oss-idle/addon-sdk';
-import { scoreMultiplier } from '@oss-idle/shared/rate';
+import { rateSteps, scoreMultiplier } from '@oss-idle/shared/rate';
+import { rateUnlocksOf, type MapInfo, type Simulate } from '../engine/client.js';
 import { replacePlaylist } from '../engine/playlist.js';
-import type { MapInfo } from '../engine/client.js';
-import type { Mod } from '@oss-idle/shared/mods';
-
-type SimRow = {
-	beatmapId: number;
-	rate: number;
-	mods: readonly Mod[];
-	accuracy: number;
-	failRate: number;
-	skillsPerSecond?: Readonly<Record<string, number>>;
-};
+import { LEARNED_PLAYS, stateOf } from '../engine/samples.js';
+import { peakMinutes } from '../farm/session.js';
 import { formatTime, NumberField } from './parts.js';
 
 type ScoreCandidate = {
@@ -22,24 +14,32 @@ type ScoreCandidate = {
 	score: number;
 	accuracy?: number;
 	failRate?: number;
-	unscanned: boolean;
+	status: 'unscanned' | 'fast' | '1x' | 'slower' | 'failed';
 };
 
 export default function ScoreView({
 	character,
 	index,
-	rows,
+	simulate,
+	busy,
 	noPp,
+	memorized = false,
 }: {
 	character?: CharacterRow;
 	index: Map<number, MapInfo>;
-	rows: readonly SimRow[];
+	simulate: Simulate;
+	busy: boolean;
 	noPp?: ReadonlySet<number>;
+	memorized?: boolean;
 }) {
 	const [counts, setCounts] = useState<Record<number, number>>({});
 	const [query, setQuery] = useState('');
 	const [maxFailPct, setMaxFailPct] = useState(50);
 	const [saved, setSaved] = useState('');
+	const [scanned, setScanned] = useState<Map<number, Omit<ScoreCandidate, 'beatmapId' | 'map'>>>(new Map());
+	const [running, setRunning] = useState<{ done: number; total: number }>();
+	const [error, setError] = useState('');
+	const stop = useRef(false);
 
 	useEffect(() => {
 		if (!character) return;
@@ -48,59 +48,134 @@ export default function ScoreView({
 			if (!cancelled) setCounts(c);
 		}).catch(() => {});
 		return () => { cancelled = true; };
-	}, [character?.id, rows.length]);
+	}, [character?.id, index.size]);
 
-	const candidates = useMemo<ScoreCandidate[]>(() => {
-		const maxFail = maxFailPct / 100;
-		const byMap = new Map<number, SimRow[]>();
-		for (const r of rows) {
-			if (r.mods.length) continue;
-			const list = byMap.get(r.beatmapId) ?? [];
-			list.push(r);
-			byMap.set(r.beatmapId, list);
-		}
-		const q = query.trim().toLowerCase();
-		const out: ScoreCandidate[] = [];
+	const unplayed = useMemo(() => {
+		const out: MapInfo[] = [];
 		for (const [id, map] of index) {
 			if (noPp?.has(id) || (counts[id] ?? 0) > 0) continue;
-			if (q && !`${map.artist} ${map.title} ${map.version}`.toLowerCase().includes(q)) continue;
-			const sims = byMap.get(id) ?? [];
-			const passing = sims.filter(r => r.failRate <= maxFail);
-			const zeroStrainFast = passing
-				.filter(r => {
-					if (r.rate <= 1) return false;
-					const skills = Object.values(r.skillsPerSecond ?? {});
-					const tot = skills.reduce((s, v) => s + v, 0);
-					return tot === 0 || ((r.skillsPerSecond?.accuracy ?? 0) / tot) >= 0.9;
-				})
-				.sort((a, b) => b.rate - a.rate)[0];
-			const oneX = passing.find(r => Math.abs(r.rate - 1) < 0.005);
-			const slower = passing
-				.filter(r => r.rate < 1)
-				.sort((a, b) => (scoreMultiplier(b.rate) * b.accuracy - scoreMultiplier(a.rate) * a.accuracy) || (b.rate - a.rate))[0];
-			const best = zeroStrainFast ?? oneX ?? slower;
-			if (best) {
-				out.push({
-					beatmapId: id,
-					map,
-					rate: best.rate,
-					score: Math.round(1_000_000 * scoreMultiplier(best.rate) * best.accuracy),
-					accuracy: best.accuracy,
-					failRate: best.failRate,
-					unscanned: false,
-				});
-			} else if (!sims.length) {
-				out.push({
-					beatmapId: id,
-					map,
-					rate: 1,
-					score: 1_000_000,
-					unscanned: true,
-				});
-			}
+			out.push(map);
 		}
-		return out.sort((a, b) => b.score - a.score || a.map.difficulty - b.map.difficulty);
-	}, [index, counts, rows, noPp, query, maxFailPct]);
+		return out.sort((a, b) => a.difficulty - b.difficulty);
+	}, [index, counts, noPp]);
+
+	const scan = async () => {
+		if (!character || !unplayed.length || running || busy) return;
+		stop.current = false;
+		setError('');
+		setSaved('');
+		const state = stateOf(character as unknown as Record<string, unknown>);
+		const gear = Number(character.staminaUpgrades) || 0;
+		const minutes = peakMinutes(gear);
+		const rates = rateSteps(rateUnlocksOf(character));
+		const fasterRates = rates.filter(r => r > 1).sort((a, b) => b - a);
+		const slowerRates = rates.filter(r => r < 1).sort((a, b) => b - a);
+		const maxFail = maxFailPct / 100;
+		const next = new Map(scanned);
+
+		setRunning({ done: 0, total: unplayed.length });
+		try {
+			for (let i = 0; i < unplayed.length; i++) {
+				if (stop.current) break;
+				const map = unplayed[i]!;
+				const mapPlays = memorized ? LEARNED_PLAYS : 0;
+
+				const runAt = async (rate: number) => {
+					const req = {
+						beatmap_id: map.beatmapId,
+						rate,
+						mods: [],
+						generation: state.generation,
+						strain_minutes: minutes,
+						map_plays: mapPlays,
+						skills: state.skills,
+					};
+					const [r1, r2] = await Promise.all([simulate(req), simulate(req)]);
+					const res = [r1, r2];
+					const passed = res.filter(r => r.passed);
+					const failRate = 1 - passed.length / res.length;
+					const accuracy = passed.length
+						? passed.reduce((s, r) => s + r.accuracy, 0) / passed.length
+						: res.reduce((s, r) => s + r.accuracy, 0) / res.length;
+					const xpTotals = (passed.length ? passed : res).map(r => {
+						const vals = Object.values(r.xp);
+						const tot = vals.reduce((a, b) => a + b, 0);
+						return { tot, acc: r.xp.accuracy ?? 0 };
+					});
+					const zeroStrain = xpTotals.every(x => x.tot === 0 || x.acc / x.tot >= 0.9);
+					return { failRate, accuracy, zeroStrain };
+				};
+
+				const oneX = await runAt(1);
+				if (stop.current) break;
+
+				if (oneX && oneX.failRate <= maxFail) {
+					let chosenRate = 1;
+					let chosen = oneX;
+					let status: ScoreCandidate['status'] = '1x';
+					if (oneX.zeroStrain && fasterRates.length) {
+						for (const r of fasterRates) {
+							if (stop.current) break;
+							const fast = await runAt(r);
+							if (fast && fast.failRate <= maxFail && fast.zeroStrain) {
+								chosenRate = r;
+								chosen = fast;
+								status = 'fast';
+								break;
+							}
+						}
+					}
+					next.set(map.beatmapId, {
+						rate: chosenRate,
+						score: Math.round(1_000_000 * chosen.accuracy),
+						accuracy: chosen.accuracy,
+						failRate: chosen.failRate,
+						status,
+					});
+				} else {
+					let bestSlow: { rate: number; score: number; accuracy: number; failRate: number } | undefined;
+					for (const r of slowerRates) {
+						if (stop.current) break;
+						const slow = await runAt(r);
+						if (!slow || slow.failRate > maxFail) continue;
+						const sc = Math.round(1_000_000 * scoreMultiplier(r) * slow.accuracy);
+						if (!bestSlow || sc > bestSlow.score) {
+							bestSlow = { rate: r, score: sc, accuracy: slow.accuracy, failRate: slow.failRate };
+						}
+						if (slow.accuracy >= 0.99 && scoreMultiplier(r) >= (bestSlow ? bestSlow.score / 1_000_000 : 0)) break;
+					}
+					if (bestSlow) {
+						next.set(map.beatmapId, { ...bestSlow, status: 'slower' });
+					} else if (oneX) {
+						next.set(map.beatmapId, { rate: 1, score: 0, accuracy: oneX.accuracy, failRate: oneX.failRate, status: 'failed' });
+					}
+				}
+				if (i % 5 === 0 || i === unplayed.length - 1) {
+					setScanned(new Map(next));
+					setRunning({ done: i + 1, total: unplayed.length });
+				}
+			}
+			setScanned(new Map(next));
+		} catch (e) {
+			setError(e instanceof Error ? e.message : String(e));
+		} finally {
+			setRunning(undefined);
+		}
+	};
+
+	const candidates = useMemo<ScoreCandidate[]>(() => {
+		const q = query.trim().toLowerCase();
+		const out: ScoreCandidate[] = [];
+		for (const map of unplayed) {
+			if (q && !`${map.artist} ${map.title} ${map.version}`.toLowerCase().includes(q)) continue;
+			const s = scanned.get(map.beatmapId);
+			if (s?.status === 'failed') continue;
+			out.push(s
+				? { beatmapId: map.beatmapId, map, ...s }
+				: { beatmapId: map.beatmapId, map, rate: 1, score: 1_000_000, status: 'unscanned' });
+		}
+		return out.sort((a, b) => b.score - a.score || b.rate - a.rate || a.map.difficulty - b.map.difficulty);
+	}, [unplayed, scanned, query]);
 
 	const save = async () => {
 		if (!candidates.length) return;
@@ -122,19 +197,25 @@ export default function ScoreView({
 					Max fail
 					<NumberField aria-label="Max fail percent" min={0} max={100} integer value={maxFailPct} onChange={setMaxFailPct} />%
 				</label>
-				<span className="hint">{candidates.length} unplayed maps</span>
+				<span className="hint">
+					{running ? `Scanning ${running.done} / ${running.total}` : `${candidates.length} unplayed maps`}
+				</span>
 				<span className="spacer" />
+				{running
+					? <button onClick={() => { stop.current = true; }}>Stop</button>
+					: <button disabled={!character || !unplayed.length || busy} onClick={() => void scan()} title="Simulate unplayed maps at 1x (faster if zero-strain, slower if 1x fails)">Scan</button>}
 				<button className="primary" disabled={!candidates.length || saved === 'saving'} onClick={() => void save()}>
 					{saved === 'saving' ? 'Saving...' : 'Save playlist'}
 				</button>
 			</div>
+			{error && <div className="error">{error}</div>}
 			{saved && saved !== 'saving' && <div className="saved">{saved}</div>}
 			<div className="rows">
-				<div className="row head" style={{ gridTemplateColumns: '36px minmax(0, 1fr) 64px 64px 72px 64px 86px' }}>
+				<div className="row head" style={{ gridTemplateColumns: '44px minmax(0, 1fr) 64px 64px 72px 72px 86px' }}>
 					<span className="num">#</span><span>Map</span><span>Rate</span><span className="num">Len</span><span className="num">Acc</span><span className="num">Fail</span><span className="num">Est Score</span>
 				</div>
-				{candidates.slice(0, 200).map((c, i) => (
-					<div className="row" key={c.beatmapId} style={{ gridTemplateColumns: '36px minmax(0, 1fr) 64px 64px 72px 64px 86px' }}>
+				{candidates.map((c, i) => (
+					<div className="row" key={c.beatmapId} style={{ gridTemplateColumns: '44px minmax(0, 1fr) 64px 64px 72px 72px 86px' }}>
 						<span className="num muted">{i + 1}</span>
 						<div className="map">
 							<div className="title">{c.map.artist} - {c.map.title}</div>

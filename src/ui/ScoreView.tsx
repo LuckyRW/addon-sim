@@ -71,7 +71,7 @@ export default function ScoreView({
 					if (r.rate <= 1) return false;
 					const skills = Object.values(r.skillsPerSecond ?? {});
 					const tot = skills.reduce((s, v) => s + v, 0);
-					return tot > 0 && ((r.skillsPerSecond?.accuracy ?? 0) / tot) >= 0.9;
+					return tot === 0 || ((r.skillsPerSecond?.accuracy ?? 0) / tot) >= 0.9;
 				})
 				.sort((a, b) => b.rate - a.rate)[0];
 			const oneX = passing.find(r => Math.abs(r.rate - 1) < 0.005);

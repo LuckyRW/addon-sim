@@ -5,7 +5,14 @@ import { replacePlaylist } from '../engine/playlist.js';
 import type { MapInfo } from '../engine/client.js';
 import type { Mod } from '@oss-idle/shared/mods';
 
-type SimRow = { beatmapId: number; rate: number; mods: readonly Mod[]; accuracy: number; failRate: number };
+type SimRow = {
+	beatmapId: number;
+	rate: number;
+	mods: readonly Mod[];
+	accuracy: number;
+	failRate: number;
+	skillsPerSecond?: Readonly<Record<string, number>>;
+};
 import { formatTime, NumberField } from './parts.js';
 
 type ScoreCandidate = {
@@ -58,9 +65,20 @@ export default function ScoreView({
 			if (noPp?.has(id) || (counts[id] ?? 0) > 0) continue;
 			if (q && !`${map.artist} ${map.title} ${map.version}`.toLowerCase().includes(q)) continue;
 			const sims = byMap.get(id) ?? [];
-			const best = sims
-				.filter(r => r.failRate <= maxFail)
+			const passing = sims.filter(r => r.failRate <= maxFail);
+			const zeroStrainFast = passing
+				.filter(r => {
+					if (r.rate <= 1) return false;
+					const skills = Object.values(r.skillsPerSecond ?? {});
+					const tot = skills.reduce((s, v) => s + v, 0);
+					return tot > 0 && ((r.skillsPerSecond?.accuracy ?? 0) / tot) >= 0.9;
+				})
+				.sort((a, b) => b.rate - a.rate)[0];
+			const oneX = passing.find(r => Math.abs(r.rate - 1) < 0.005);
+			const slower = passing
+				.filter(r => r.rate < 1)
 				.sort((a, b) => (scoreMultiplier(b.rate) * b.accuracy - scoreMultiplier(a.rate) * a.accuracy) || (b.rate - a.rate))[0];
+			const best = zeroStrainFast ?? oneX ?? slower;
 			if (best) {
 				out.push({
 					beatmapId: id,

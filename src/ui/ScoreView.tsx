@@ -38,10 +38,33 @@ export default function ScoreView({
 	const [query, setQuery] = useState('');
 	const [maxFailPct, setMaxFailPct] = useState(50);
 	const [saved, setSaved] = useState('');
+	const statsKey = useMemo(() => {
+		if (!character) return '';
+		const st = stateOf(character as unknown as Record<string, unknown>);
+		return `addon-sim:score-scan:v1:${character.id}:${memorized ? 1 : 0}:${maxFailPct}:${JSON.stringify(st.skills)}`;
+	}, [character, memorized, maxFailPct]);
 	const [scanned, setScanned] = useState<Map<number, Omit<ScoreCandidate, 'beatmapId' | 'map'>>>(new Map());
 	const [running, setRunning] = useState<{ done: number; total: number }>();
 	const [error, setError] = useState('');
 	const stop = useRef(false);
+
+	useEffect(() => {
+		if (!statsKey) { setScanned(new Map()); return; }
+		try {
+			const raw = localStorage.getItem(statsKey);
+			if (!raw) { setScanned(new Map()); return; }
+			const entries = JSON.parse(raw) as [number, Omit<ScoreCandidate, 'beatmapId' | 'map'>][];
+			setScanned(new Map(entries));
+		} catch {
+			setScanned(new Map());
+		}
+	}, [statsKey]);
+
+	const keepScanned = (map: Map<number, Omit<ScoreCandidate, 'beatmapId' | 'map'>>) => {
+		setScanned(map);
+		if (!statsKey) return;
+		try { localStorage.setItem(statsKey, JSON.stringify([...map.entries()])); } catch { /* ignore quota */ }
+	};
 
 	useEffect(() => {
 		if (index.size) return;
@@ -172,11 +195,11 @@ export default function ScoreView({
 					}
 				}
 				if (i % 5 === 0 || i === unplayed.length - 1) {
-					setScanned(new Map(next));
+					keepScanned(new Map(next));
 					setRunning({ done: i + 1, total: unplayed.length });
 				}
 			}
-			setScanned(new Map(next));
+			keepScanned(new Map(next));
 		} catch (e) {
 			setError(e instanceof Error ? e.message : String(e));
 		} finally {

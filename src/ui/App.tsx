@@ -1072,6 +1072,7 @@ export default function App({ open, onClose, version, simulate, scout }: {
 				<div style={{ display: view === 'crown' ? 'contents' : 'none' }}>
 					<CrownView character={character} simulate={simulate} busy={scanning} delaySec={s.delaySec} memorized={s.memorized} />
 				</div>
+				{view === 'score' && <ScoreView character={character} index={index} rows={model?.best ?? []} noPp={loved} />}
 				<div style={{ display: view === 'bottleneck' ? 'contents' : 'none' }}>
 					<BottleneckView character={character} simulate={simulate} busy={scanning} memorized={s.memorized} />
 				</div>

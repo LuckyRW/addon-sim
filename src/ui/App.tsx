@@ -63,6 +63,7 @@ import { popovers } from './escape.js';
 import SettingsDrawer from './SettingsDrawer.js';
 import TargetView from './TargetView.js';
 import CrownView from './CrownView.js';
+import GenePpView from './GenePpView.js';
 import GenesView from './GenesView.js';
 import ScoreView from './ScoreView.js';
 import BottleneckView from './BottleneckView.js';
@@ -340,7 +341,7 @@ export default function App({ open, onClose, version, simulate, scout }: {
 	const [medals, setMedals] = useState<number | null | undefined>(undefined);
 	const [loved, setLoved] = useState<Set<number>>(new Set());
 	const [skipped, setSkipped] = useState(0);
-	const [view, setView] = useState<'playlist' | 'maps' | 'target' | 'crown' | 'score' | 'genes' | 'bottleneck'>('playlist');
+	const [view, setView] = useState<'playlist' | 'maps' | 'target' | 'crown' | 'score' | 'genes' | 'genepp' | 'bottleneck'>('playlist');
 	const [drawer, setDrawer] = useState(false);
 	const [saveState, setSaveState] = useState('');
 
@@ -895,6 +896,9 @@ export default function App({ open, onClose, version, simulate, scout }: {
 						<button className={view === 'genes' ? 'on' : ''} onClick={() => setView('genes')}>
 							Genes
 						</button>
+						<button className={view === 'genepp' ? 'on' : ''} onClick={() => setView('genepp')}>
+							Gene pp
+						</button>
 						<button className={view === 'bottleneck' ? 'on' : ''} onClick={() => setView('bottleneck')}>
 							Bottlenecks
 						</button>
@@ -1016,7 +1020,7 @@ export default function App({ open, onClose, version, simulate, scout }: {
 				</div>
 
 				{phase.kind === 'error' && <div className="empty error">{phase.message}</div>}
-				{phase.kind !== 'error' && !simulated && view !== 'target' && view !== 'crown' && view !== 'score' && view !== 'genes' && view !== 'bottleneck' && (
+				{phase.kind !== 'error' && !simulated && view !== 'target' && view !== 'crown' && view !== 'score' && view !== 'genes' && view !== 'genepp' && view !== 'bottleneck' && (
 					<div className="empty">
 						{scanning ? (
 							'Simulating your library...'
@@ -1078,6 +1082,7 @@ export default function App({ open, onClose, version, simulate, scout }: {
 				</div>
 				{view === 'score' && <ScoreView character={character} index={index} simulate={simulate} busy={scanning} noPp={loved} memorized={s.memorized} />}
 				{view === 'genes' && <GenesView character={character} simulate={simulate} busy={scanning} memorized={s.memorized} />}
+				{view === 'genepp' && <GenePpView character={character} simulate={simulate} busy={scanning} memorized={s.memorized} />}
 				<div style={{ display: view === 'bottleneck' ? 'contents' : 'none' }}>
 					<BottleneckView character={character} simulate={simulate} busy={scanning} memorized={s.memorized} />
 				</div>

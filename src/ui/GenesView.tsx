@@ -9,19 +9,19 @@ import { LEARNED_PLAYS, stateOf, type CharacterState } from '../engine/samples.j
 import { peakMinutes } from '../farm/session.js';
 import { NumberField, skillLabel } from './parts.js';
 
-/** 4K gene ring order (each skill sits next to its two neighbors on the ring). */
+/** 4K gene ring order (clockwise around the Genetics wheel). */
 const RING_4K: readonly SkillName[] = [
-	'concentration',
 	'accuracy',
 	'release',
-	'reading',
 	'coordination',
 	'speed',
 	'stamina',
 	'consistency',
 	'jackspeed',
+	'reading',
 	'speedjam',
 	'memory',
+	'concentration',
 ];
 
 const TRIPLETS: readonly [SkillName, SkillName, SkillName][] = RING_4K.map((_, i) => [
@@ -80,7 +80,7 @@ export default function GenesView({
 	const cacheKey = useMemo(() => {
 		if (!character) return '';
 		const st = stateOf(character as unknown as Record<string, unknown>);
-		return `addon-sim:gene-crowns:v1:${character.id}:${boost}:${runs}:${slower ? 1 : 0}:${loved ? 1 : 0}:${memorized ? 1 : 0}:${JSON.stringify(st.skills)}`;
+		return `addon-sim:gene-crowns:v2:${character.id}:${boost}:${runs}:${slower ? 1 : 0}:${loved ? 1 : 0}:${memorized ? 1 : 0}:${JSON.stringify(currentLevels(st))}`;
 	}, [character, boost, runs, slower, loved, memorized]);
 
 	const [data, setData] = useState<SavedScan>({ triplets: {} });
@@ -88,7 +88,12 @@ export default function GenesView({
 	useEffect(() => {
 		if (!cacheKey) { setData({ triplets: {} }); return; }
 		try {
-			const raw = localStorage.getItem(cacheKey);
+			let raw = localStorage.getItem(cacheKey);
+			if (!raw && character) {
+				const st = stateOf(character as unknown as Record<string, unknown>);
+				const legacy = `addon-sim:gene-crowns:v1:${character.id}:${boost}:${runs}:${slower ? 1 : 0}:${loved ? 1 : 0}:${memorized ? 1 : 0}:${JSON.stringify(st.skills)}`;
+				raw = localStorage.getItem(legacy);
+			}
 			setData(raw ? (JSON.parse(raw) as SavedScan) : { triplets: {} });
 		} catch {
 			setData({ triplets: {} });
